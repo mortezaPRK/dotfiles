@@ -79,5 +79,10 @@ gc() {
 # Source local zshrc
 [ -f $HOME/.local.zshrc ] && source $HOME/.local.zshrc
 
+HOMEBREW_PREFIX=$(brew --prefix)
+for d in ${HOMEBREW_PREFIX}/opt/*/libexec/gnubin; do
+    export PATH=$d:$PATH
+done
+
 eval "$(starship init zsh)"
 

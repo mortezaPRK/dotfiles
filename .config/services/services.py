@@ -230,6 +230,18 @@ class Manager:
             env[key] = os.path.expandvars(value)
         return env
 
+    def is_active(self, name, row):
+        # Detached services (e.g. Podman VM, desktop apps) leave a short-lived
+        # launcher that exits 0, so the supervisor reports them as Completed.
+        # Their stopped_check tells us whether the real thing is still running.
+        if active(row):
+            return True
+        check = self.metadata(name).get("stopped_check")
+        if check and row.get("status") in ("Completed", "Disabled") and row.get("exit_code", 0) == 0:
+            result = run(["/bin/sh", "-c", check], env=self.environment(name), check=False, timeout=15)
+            return result.returncode != 0
+        return False
+
     def event(self, name, message):
         with Path(self.processes[name]["log_location"]).open("a") as stream:
             stream.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "[svc] " + message + "\n")
@@ -292,11 +304,16 @@ class Manager:
                 raise ServiceError(f"Unknown service: {name}")
         for name in dependents(self.processes, selected):
             row = states().get(name, {})
-            if active(row):
+            if self.is_active(name, row):
                 print(f"Stopping {name}", flush=True)
                 self.event(name, "Stop requested")
                 timeout = self.processes[name].get("shutdown", {}).get("timeout_seconds", 30) + 15
-                pc("process", "stop", name, timeout=timeout)
+                command = self.processes[name].get("shutdown", {}).get("command")
+                if not active(row) and command:
+                    # process-compose won't stop a Completed process; run its shutdown directly.
+                    run(["/bin/sh", "-c", command], env=self.environment(name), timeout=timeout)
+                else:
+                    pc("process", "stop", name, timeout=timeout)
                 self.wait(name, "stopped", timeout=timeout)
             elif name not in requested and self.metadata(name).get("stopped_check"):
                 # Verify detached dependents stopped before stopping dependencies.
@@ -341,6 +358,11 @@ def status_json():
     for name in sorted(manager.processes):
         row = rows.get(name, {})
         meta = manager.metadata(name)
+        try:
+            if not active(row) and manager.is_active(name, row):
+                row = {**row, "status": "Running", "is_ready": "Ready", "is_running": True}
+        except subprocess.TimeoutExpired:
+            pass
         entries.append({"name": name, "title": meta.get("title", name),
                         "kind": meta.get("kind", "service"), "url": meta.get("url"),
                         "app": meta.get("app"), "enabled": name in enabled,
