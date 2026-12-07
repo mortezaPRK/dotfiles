@@ -183,8 +183,8 @@ function M.start()
     menu:setMenu(buildMenu)
     timer = hs.timer.doEvery(5, refresh)
     refresh()
-    -- Hide the stock icon after its replacement is ready.
-    hs.menuIcon(false)
+    -- Hide the stock icon after the config has finished loading; hiding it
+    hs.timer.doAfter(0, function() hs.menuIcon(false) end)
     return M
 end
 
